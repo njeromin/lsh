@@ -94,7 +94,8 @@ pub fn print_diagnostic<W: std::io::Write>(out: &mut W, diag: &Diagnostic, sourc
     let source_name = src.name.as_str();
     let source = src.contents.as_str();
     let (line_num, col_num, line_start, line_end) = line_span_at_offset(source, diag.source.start);
-    let line_text = &source[line_start..line_end];
+    let raw_line = &source[line_start..line_end];
+    let line_text = raw_line.strip_suffix('\r').unwrap_or(raw_line);
     let underline_start = diag.source.start.clamp(line_start, line_end);
     let underline_end = diag.source.end.clamp(underline_start, line_end);
     let underline_len = source[underline_start..underline_end]
@@ -171,5 +172,26 @@ mod tests {
 
         assert!(rendered.contains("^^^^^"));
         assert!(!rendered.contains("^^^^^^"));
+    }
+
+    #[test]
+    fn renders_crlf_source_lines_without_trailing_cr() {
+        let mut source_map = SourceMap::default();
+        let src_id = source_map.insert("win.lsh", "let x = 1\r\nlet = 2\r\n");
+        let diag = Diagnostic::new(
+            DiagnosticKind::ParseError,
+            src_id,
+            15,
+            16,
+            "Expected identifier.",
+        );
+
+        let mut buf = Vec::new();
+        print_diagnostic(&mut buf, &diag, &source_map);
+        let rendered = String::from_utf8(buf).expect("valid utf-8");
+
+        assert!(rendered.contains("win.lsh:2:5"));
+        assert!(rendered.contains("let = 2"));
+        assert!(!rendered.contains('\r'));
     }
 }

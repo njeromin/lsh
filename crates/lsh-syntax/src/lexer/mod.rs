@@ -233,6 +233,13 @@ fn lex_input_internal(
                     tokens.push(Token::new(TokenKind::NewLine, offset, 1));
                 }
             }
+            '\r' => {
+                if chars.next_if(|(_, next_char)| *next_char == '\n').is_some()
+                    && chars.peek().is_some_and(|(_, next_char)| *next_char != '}')
+                {
+                    tokens.push(Token::new(TokenKind::NewLine, offset, 2));
+                }
+            }
             '\\' => {
                 if consume_line_continuation(&mut chars) {
                     continue;
@@ -650,7 +657,7 @@ fn push_identifier_or_number<'a>(
 }
 
 fn is_whitespace(char: &char) -> bool {
-    matches!(char, ' ' | '\n' | '\t')
+    matches!(char, ' ' | '\n' | '\t' | '\r')
 }
 
 fn match_keyword(keyword: &str) -> Option<TokenKind<'static>> {
@@ -1019,5 +1026,33 @@ mod tests {
         assert!(matches!(&kinds[6], TokenKind::String(Cow::Owned(s)) if s == "let"));
         assert!(matches!(&kinds[7], TokenKind::QuotedString(Cow::Owned(s)) if s == "a\nb"));
         assert!(matches!(&kinds[8], TokenKind::EOF));
+    }
+
+    #[test]
+    fn lexes_crlf_scripts_comments_and_blocks() {
+        let kinds = token_kinds("let x = 1\r\n# comment\r\nif true {\r\necho $x\r\n}\r\n");
+        assert!(matches!(&kinds[0], TokenKind::Let));
+        assert!(matches!(&kinds[1], TokenKind::String(s) if s == "x"));
+        assert!(matches!(&kinds[2], TokenKind::Equals));
+        assert!(matches!(&kinds[3], TokenKind::Number(n) if *n == 1.0));
+        assert!(matches!(&kinds[4], TokenKind::NewLine));
+        assert!(matches!(&kinds[5], TokenKind::NewLine));
+        assert!(matches!(&kinds[6], TokenKind::If));
+        assert!(matches!(&kinds[7], TokenKind::Bool(true)));
+        assert!(matches!(&kinds[8], TokenKind::LeftCurly));
+        assert!(matches!(&kinds[9], TokenKind::NewLine));
+        assert!(matches!(&kinds[10], TokenKind::String(s) if s == "echo"));
+        assert!(matches!(&kinds[11], TokenKind::Variable(s) if s == "x"));
+        assert!(matches!(&kinds[12], TokenKind::RightCurly));
+        assert!(matches!(&kinds[13], TokenKind::EOF));
+    }
+
+    #[test]
+    fn lexes_windows_forward_slash_drive_paths() {
+        let kinds = token_kinds("cd C:/Users/alice/dev");
+        assert_eq!(kinds.len(), 3);
+        assert!(matches!(&kinds[0], TokenKind::String(s) if s == "cd"));
+        assert!(matches!(&kinds[1], TokenKind::String(s) if s == "C:/Users/alice/dev"));
+        assert!(matches!(&kinds[2], TokenKind::EOF));
     }
 }
