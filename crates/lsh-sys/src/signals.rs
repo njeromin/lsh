@@ -1,3 +1,4 @@
+use std::io::IsTerminal;
 use std::sync::{
     Arc, OnceLock,
     atomic::{AtomicBool, Ordering},
@@ -7,17 +8,160 @@ static INTERRUPT_FLAG: OnceLock<Arc<AtomicBool>> = OnceLock::new();
 static IS_INTERACTIVE: AtomicBool = AtomicBool::new(false);
 
 #[cfg(unix)]
+pub const SIGHUP: i32 = libc::SIGHUP;
+#[cfg(not(unix))]
+pub const SIGHUP: i32 = 1;
+
+#[cfg(unix)]
 pub const SIGINT: i32 = libc::SIGINT;
 #[cfg(not(unix))]
 pub const SIGINT: i32 = 2;
 
 #[cfg(unix)]
-pub const STATUS_SIGINT: i32 = 128 + libc::SIGINT;
+pub const SIGQUIT: i32 = libc::SIGQUIT;
 #[cfg(not(unix))]
-pub const STATUS_SIGINT: i32 = 130;
+pub const SIGQUIT: i32 = 3;
+
+#[cfg(unix)]
+pub const SIGILL: i32 = libc::SIGILL;
+#[cfg(not(unix))]
+pub const SIGILL: i32 = 4;
+
+#[cfg(unix)]
+pub const SIGTRAP: i32 = libc::SIGTRAP;
+#[cfg(not(unix))]
+pub const SIGTRAP: i32 = 5;
+
+#[cfg(unix)]
+pub const SIGABRT: i32 = libc::SIGABRT;
+#[cfg(not(unix))]
+pub const SIGABRT: i32 = 6;
+
+#[cfg(unix)]
+pub const SIGBUS: i32 = libc::SIGBUS;
+#[cfg(not(unix))]
+pub const SIGBUS: i32 = 7;
+
+#[cfg(unix)]
+pub const SIGFPE: i32 = libc::SIGFPE;
+#[cfg(not(unix))]
+pub const SIGFPE: i32 = 8;
+
+#[cfg(unix)]
+pub const SIGKILL: i32 = libc::SIGKILL;
+#[cfg(not(unix))]
+pub const SIGKILL: i32 = 9;
+
+#[cfg(unix)]
+pub const SIGUSR1: i32 = libc::SIGUSR1;
+#[cfg(not(unix))]
+pub const SIGUSR1: i32 = 10;
+
+#[cfg(unix)]
+pub const SIGSEGV: i32 = libc::SIGSEGV;
+#[cfg(not(unix))]
+pub const SIGSEGV: i32 = 11;
+
+#[cfg(unix)]
+pub const SIGUSR2: i32 = libc::SIGUSR2;
+#[cfg(not(unix))]
+pub const SIGUSR2: i32 = 12;
+
+#[cfg(unix)]
+pub const SIGPIPE: i32 = libc::SIGPIPE;
+#[cfg(not(unix))]
+pub const SIGPIPE: i32 = 13;
+
+#[cfg(unix)]
+pub const SIGALRM: i32 = libc::SIGALRM;
+#[cfg(not(unix))]
+pub const SIGALRM: i32 = 14;
+
+#[cfg(unix)]
+pub const SIGTERM: i32 = libc::SIGTERM;
+#[cfg(not(unix))]
+pub const SIGTERM: i32 = 15;
+
+#[cfg(unix)]
+pub const SIGCHLD: i32 = libc::SIGCHLD;
+#[cfg(not(unix))]
+pub const SIGCHLD: i32 = 17;
+
+#[cfg(unix)]
+pub const SIGCONT: i32 = libc::SIGCONT;
+#[cfg(not(unix))]
+pub const SIGCONT: i32 = 18;
+
+#[cfg(unix)]
+pub const SIGSTOP: i32 = libc::SIGSTOP;
+#[cfg(not(unix))]
+pub const SIGSTOP: i32 = 19;
+
+#[cfg(unix)]
+pub const SIGTSTP: i32 = libc::SIGTSTP;
+#[cfg(not(unix))]
+pub const SIGTSTP: i32 = 20;
+
+#[cfg(unix)]
+pub const SIGTTIN: i32 = libc::SIGTTIN;
+#[cfg(not(unix))]
+pub const SIGTTIN: i32 = 21;
+
+#[cfg(unix)]
+pub const SIGTTOU: i32 = libc::SIGTTOU;
+#[cfg(not(unix))]
+pub const SIGTTOU: i32 = 22;
+
+pub const STATUS_SIGINT: i32 = 128 + SIGINT;
 
 pub const fn signal_exit_code(sig: i32) -> i32 {
     128 + sig
+}
+
+/// Parses a signal number or symbolic name (with optional `-` / `SIG` prefix).
+pub fn parse_signal(s: &str) -> Option<i32> {
+    let clean = s
+        .trim()
+        .trim_start_matches('-')
+        .trim_start_matches("SIG")
+        .trim_start_matches("sig");
+
+    if let Ok(num) = clean.parse::<i32>() {
+        return Some(num);
+    }
+
+    match clean.to_ascii_uppercase().as_str() {
+        "HUP" => Some(SIGHUP),
+        "INT" => Some(SIGINT),
+        "QUIT" => Some(SIGQUIT),
+        "ILL" => Some(SIGILL),
+        "TRAP" => Some(SIGTRAP),
+        "ABRT" => Some(SIGABRT),
+        "BUS" => Some(SIGBUS),
+        "FPE" => Some(SIGFPE),
+        "KILL" => Some(SIGKILL),
+        "USR1" => Some(SIGUSR1),
+        "SEGV" => Some(SIGSEGV),
+        "USR2" => Some(SIGUSR2),
+        "PIPE" => Some(SIGPIPE),
+        "ALRM" => Some(SIGALRM),
+        "TERM" => Some(SIGTERM),
+        "CONT" => Some(SIGCONT),
+        "STOP" => Some(SIGSTOP),
+        "TSTP" => Some(SIGTSTP),
+        "TTIN" => Some(SIGTTIN),
+        "TTOU" => Some(SIGTTOU),
+        "CHLD" => Some(SIGCHLD),
+        _ => None,
+    }
+}
+
+pub const fn is_terminating_signal(sig: i32) -> bool {
+    sig == SIGTERM || sig == SIGKILL || sig == SIGINT || sig == SIGHUP || sig == SIGQUIT
+}
+
+pub const fn is_stop_signal(sig: i32) -> bool {
+    sig == SIGTSTP || sig == SIGSTOP
 }
 
 pub fn get_interrupt_flag() -> Arc<AtomicBool> {
@@ -47,28 +191,58 @@ pub fn is_interactive_session() -> bool {
 }
 
 pub fn is_interactive_tty() -> bool {
-    if !is_interactive_session() {
-        return false;
-    }
+    is_interactive_session() && std::io::stdin().is_terminal()
+}
 
-    #[cfg(unix)]
+/// Initializes UTF-8 and virtual terminal ANSI escape processing on supported console handles.
+pub fn init_console_output() {
+    #[cfg(windows)]
     {
-        unsafe { libc::isatty(libc::STDIN_FILENO) == 1 }
+        use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+        use windows_sys::Win32::Globalization::CP_UTF8;
+        use windows_sys::Win32::System::Console::{
+            ENABLE_VIRTUAL_TERMINAL_PROCESSING, GetConsoleMode, GetStdHandle, STD_ERROR_HANDLE,
+            STD_OUTPUT_HANDLE, SetConsoleCP, SetConsoleMode, SetConsoleOutputCP,
+        };
+
+        unsafe {
+            SetConsoleOutputCP(CP_UTF8);
+            SetConsoleCP(CP_UTF8);
+
+            for std_handle in [STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+                let handle = GetStdHandle(std_handle);
+                if !handle.is_null() && handle != INVALID_HANDLE_VALUE {
+                    let mut mode = 0u32;
+                    if GetConsoleMode(handle, &mut mode) != 0 {
+                        let _ = SetConsoleMode(handle, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
+                    }
+                }
+            }
+        }
     }
-    #[cfg(not(unix))]
-    {
-        false
+}
+
+#[cfg(windows)]
+unsafe extern "system" fn windows_ctrl_handler(ctrl_type: u32) -> windows_sys::core::BOOL {
+    use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, CTRL_C_EVENT};
+
+    match ctrl_type {
+        CTRL_C_EVENT | CTRL_BREAK_EVENT => {
+            set_interrupted();
+            1
+        }
+        _ => 0,
     }
 }
 
 pub fn init_interactive_terminal() {
     IS_INTERACTIVE.store(true, Ordering::Relaxed);
 
-    let flag = get_interrupt_flag();
-    let _ = signal_hook::flag::register(signal_hook::consts::SIGINT, flag);
-
     #[cfg(unix)]
     {
+        let flag = get_interrupt_flag();
+        let _ = signal_hook::flag::register(signal_hook::consts::SIGINT, flag);
+
         unsafe {
             // Ignore background terminal signals so tcsetpgrp does not suspend the shell.
             libc::signal(libc::SIGTTOU, libc::SIG_IGN);
@@ -81,6 +255,97 @@ pub fn init_interactive_terminal() {
                 save_shell_termios();
             }
         }
+    }
+
+    #[cfg(windows)]
+    {
+        use std::sync::Once;
+        use windows_sys::Win32::System::Console::SetConsoleCtrlHandler;
+
+        static CTRL_HANDLER_INIT: Once = Once::new();
+        init_console_output();
+        CTRL_HANDLER_INIT.call_once(|| unsafe {
+            let _ = SetConsoleCtrlHandler(Some(windows_ctrl_handler), 1);
+        });
+    }
+}
+
+/// Sends a signal (or terminates/probes a process on Windows).
+pub fn send_signal(pid: i32, sig: i32) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        let res = unsafe {
+            if pid < 0 {
+                libc::killpg(-pid, sig)
+            } else {
+                libc::kill(pid, sig)
+            }
+        };
+        if res == 0 {
+            Ok(())
+        } else {
+            Err(std::io::Error::last_os_error())
+        }
+    }
+
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, TerminateProcess,
+        };
+
+        if pid <= 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "process group signaling by negative PID is not supported on Windows",
+            ));
+        }
+
+        if sig == 0 {
+            let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid as u32) };
+            if handle.is_null() {
+                return Err(std::io::Error::last_os_error());
+            }
+            unsafe {
+                CloseHandle(handle);
+            }
+            return Ok(());
+        }
+
+        if is_terminating_signal(sig) {
+            let handle = unsafe { OpenProcess(PROCESS_TERMINATE, 0, pid as u32) };
+            if handle.is_null() {
+                return Err(std::io::Error::last_os_error());
+            }
+            let res = unsafe { TerminateProcess(handle, signal_exit_code(sig) as u32) };
+            let err = if res == 0 {
+                Some(std::io::Error::last_os_error())
+            } else {
+                None
+            };
+            unsafe {
+                CloseHandle(handle);
+            }
+            return match err {
+                Some(e) => Err(e),
+                None => Ok(()),
+            };
+        }
+
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            format!("signal {sig} is not supported on Windows"),
+        ))
+    }
+
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (pid, sig);
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "signaling processes is not supported on this platform",
+        ))
     }
 }
 
@@ -188,7 +453,10 @@ pub fn wait_pid_status(pid: i32, flags: i32) -> Result<(i32, ProcessStatus), std
     #[cfg(not(unix))]
     {
         let _ = (pid, flags);
-        Ok((pid, ProcessStatus::Exited(0)))
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "waitpid is only supported on Unix",
+        ))
     }
 }
 
@@ -276,5 +544,31 @@ mod tests {
         assert_eq!(signal_exit_code(2), 130);
         assert_eq!(signal_exit_code(9), 137);
         assert_eq!(signal_exit_code(15), 143);
+    }
+
+    #[test]
+    fn parses_numeric_and_symbolic_signals() {
+        assert_eq!(parse_signal("9"), Some(9));
+        assert_eq!(parse_signal("-15"), Some(15));
+        assert_eq!(parse_signal("TERM"), Some(SIGTERM));
+        assert_eq!(parse_signal("-SIGKILL"), Some(SIGKILL));
+        assert_eq!(parse_signal("sigint"), Some(SIGINT));
+        assert_eq!(parse_signal("STOP"), Some(SIGSTOP));
+        assert_eq!(parse_signal("UNKNOWN_SIG"), None);
+    }
+
+    #[test]
+    fn classifies_terminating_and_stop_signals() {
+        assert!(is_terminating_signal(SIGTERM));
+        assert!(is_terminating_signal(SIGKILL));
+        assert!(is_terminating_signal(SIGINT));
+        assert!(is_terminating_signal(SIGHUP));
+        assert!(is_terminating_signal(SIGQUIT));
+        assert!(!is_terminating_signal(SIGSTOP));
+        assert!(!is_terminating_signal(SIGUSR1));
+
+        assert!(is_stop_signal(SIGSTOP));
+        assert!(is_stop_signal(SIGTSTP));
+        assert!(!is_stop_signal(SIGTERM));
     }
 }
