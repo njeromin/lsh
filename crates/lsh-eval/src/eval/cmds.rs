@@ -4,6 +4,7 @@ use std::{
 };
 
 use lsh_syntax::print_error;
+#[cfg(unix)]
 use lsh_sys::signals;
 
 use crate::{
@@ -11,6 +12,16 @@ use crate::{
     eval::Evaluator,
     io::{IoCtx, IoStreamMode},
 };
+
+pub(crate) fn build_external_command(cmd: &str) -> Command {
+    #[cfg(windows)]
+    {
+        if let Ok(resolved) = which::which(cmd) {
+            return Command::new(resolved);
+        }
+    }
+    Command::new(cmd)
+}
 
 pub fn exec_cmd<R: io::Read + Send, W: io::Write + Send, WE: io::Write + Send>(
     evaluator: &mut Evaluator,
@@ -39,8 +50,8 @@ pub fn spawn_proc<R: io::Read + Send, W: io::Write + Send, WE: io::Write + Send>
     env_assignments: &[(String, String)],
     ctx: &mut IoCtx<R, W, WE>,
 ) -> io::Result<i32> {
-    let mut c = Command::new(cmd);
-    c.args(args.clone());
+    let mut c = build_external_command(cmd);
+    c.args(&args);
     c.envs(
         env_assignments
             .iter()
@@ -76,10 +87,13 @@ pub fn spawn_proc<R: io::Read + Send, W: io::Write + Send, WE: io::Write + Send>
 
     match c.spawn() {
         Ok(mut child) => {
+            #[cfg(unix)]
             let child_pid = child.id() as i32;
+            #[cfg(unix)]
             let is_foreground = matches!(ctx.input_mode, IoStreamMode::Inherit)
                 || matches!(ctx.out_mode, IoStreamMode::Inherit);
 
+            #[cfg(unix)]
             let _guard = if is_foreground && signals::is_interactive_tty() {
                 signals::TerminalForegroundGuard::give_to_pgid(child_pid)
             } else {
@@ -191,6 +205,8 @@ pub fn spawn_proc<R: io::Read + Send, W: io::Write + Send, WE: io::Write + Send>
             }
             #[cfg(not(unix))]
             {
+                let _ = evaluator;
+                let status = child.wait()?;
                 Ok(status.code().unwrap_or(1))
             }
         }

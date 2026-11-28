@@ -1,6 +1,7 @@
 use std::io;
 
 use crate::{eval::Evaluator, io::IoCtx};
+#[cfg(unix)]
 use lsh_sys::signals::{ProcessStatus, wait_pid_status};
 
 pub fn wait<R: io::Read, W: io::Write, WE: io::Write>(
@@ -11,6 +12,7 @@ pub fn wait<R: io::Read, W: io::Write, WE: io::Write>(
     if args.is_empty() {
         let job_ids: Vec<usize> = eval.job_manager.jobs.keys().copied().collect();
         for id in job_ids {
+            #[cfg(unix)]
             if let Some(job) = eval.job_manager.get_job(id) {
                 let pgid = job.pgid;
                 let mut remaining_pids = job.pids.clone();
@@ -23,6 +25,12 @@ pub fn wait<R: io::Read, W: io::Write, WE: io::Write>(
                     }
                 }
                 eval.job_manager.remove_job(id);
+            }
+            #[cfg(not(unix))]
+            if let Some(job) = eval.job_manager.remove_job(id) {
+                for mut child in job.children {
+                    let _ = child.wait();
+                }
             }
         }
         return 0;
@@ -39,6 +47,7 @@ pub fn wait<R: io::Read, W: io::Write, WE: io::Write>(
             }
         };
 
+        #[cfg(unix)]
         if let Some(job) = eval.job_manager.get_job(job_id) {
             let pgid = job.pgid;
             let mut remaining_pids = job.pids.clone();
@@ -56,6 +65,16 @@ pub fn wait<R: io::Read, W: io::Write, WE: io::Write>(
                 }
             }
             eval.job_manager.remove_job(job_id);
+        }
+
+        #[cfg(not(unix))]
+        if let Some(job) = eval.job_manager.remove_job(job_id) {
+            for mut child in job.children {
+                match child.wait() {
+                    Ok(status) => last_code = status.code().unwrap_or(1),
+                    Err(_) => last_code = 1,
+                }
+            }
         }
     }
 

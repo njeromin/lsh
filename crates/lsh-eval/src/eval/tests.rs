@@ -26,7 +26,10 @@ fn cd_failure_returns_non_zero_and_stops_and_chain() {
 
 #[test]
 fn pipeline_streaming_returns_last_stage_exit_code() {
+    #[cfg(unix)]
     let status = eval_str("echo 'test stream' | cat");
+    #[cfg(windows)]
+    let status = eval_str("cmd /c echo test stream | findstr test");
     assert_eq!(status, 0);
 }
 
@@ -35,13 +38,14 @@ fn path_assignment_updates_process_environment() {
     let orig_path = env::var("PATH").unwrap_or_default();
     let temp_dir = std::env::temp_dir().join("lsh_test_path_sync");
     let _ = std::fs::create_dir_all(&temp_dir);
+    let path_sep = if cfg!(windows) { ';' } else { ':' };
 
-    let code = format!(r#"$PATH = "{}:" + $PATH"#, temp_dir.display());
+    let code = format!(r#"$PATH = "{}{path_sep}" + $PATH"#, temp_dir.display());
     let (eval, status) = eval_with_evaluator(&code);
     assert_eq!(status, 0);
 
     let current_env_path = env::var("PATH").unwrap_or_default();
-    assert!(current_env_path.starts_with(&format!("{}:", temp_dir.display())));
+    assert!(current_env_path.starts_with(&format!("{}{path_sep}", temp_dir.display())));
     assert_eq!(
         eval.get_var(0, "PATH").unwrap().to_string(),
         current_env_path
@@ -205,7 +209,11 @@ fn build_command_args_expands_unquoted_wildcards_and_preserves_quotes() {
     let args = eval
         .build_command_args(vec![], call_args, &mut scopes)
         .unwrap();
-    assert!(args.contains(&"src/lib.rs".to_string()));
+    let expected_lib = std::path::Path::new("src")
+        .join("lib.rs")
+        .to_string_lossy()
+        .into_owned();
+    assert!(args.contains(&expected_lib));
     assert!(args.iter().any(|a| a.ends_with(".rs")));
 
     // Quoted wildcard: echo "src/*.rs"
@@ -1138,9 +1146,17 @@ fn property_access_method_binding_with_this() {
 #[test]
 fn test_time_segment_config_example() {
     let (mut eval, _) = eval_with_evaluator("");
+    #[cfg(unix)]
     let script = r#"
         let time_segment = () => {
             return $palette.dim + $(date +%H:%M).out.trim()
+        }
+        $prompt.segments.push(time_segment)
+        "#;
+    #[cfg(windows)]
+    let script = r#"
+        let time_segment = () => {
+            return $palette.dim + $(cmd /c time /t).out.trim()
         }
         $prompt.segments.push(time_segment)
         "#;
@@ -1230,7 +1246,7 @@ fn test_command_result_methods() {
         let res_err = $res.is_err()
         let res_trimmed = $res.out.trim()
 
-        let lines = $(printf "alpha\nbeta\ngamma\n").lines()
+        let lines = $(echo -e "alpha\nbeta\ngamma").lines()
         let empty_lines = $(echo -n "").lines()
         "#;
     let prog = Parser::new(0, lexer::lex_input(0, script).unwrap())
@@ -1302,7 +1318,7 @@ fn test_for_loops_and_break_continue() {
         }
 
         let cmd_lines = []
-        for line in $(printf "foo\nbar\n") {
+        for line in $(echo -e "foo\nbar") {
             $cmd_lines.push($line)
         }
 
@@ -1575,7 +1591,7 @@ fn test_append_redirection_thin_arrow() {
         std::env::temp_dir().join(format!("lsh_test_thin_arrow_{}.txt", std::process::id()));
     let _ = std::fs::remove_file(&tmp_path);
 
-    let path_str = tmp_path.to_str().unwrap();
+    let path_str = tmp_path.to_str().unwrap().replace('\\', "/");
     let script = format!("echo line1 -> {path_str}\necho line2 ->> {path_str}\n");
 
     let prog = Parser::new(0, lexer::lex_input(0, &script).unwrap())
@@ -1777,8 +1793,8 @@ fn runtime_error_records_statement_span_and_formats_diagnostic() {
 fn test_json_command_result_method_and_global() {
     let (mut eval, _) = eval_with_evaluator("");
     let script = r#"
-        let parsed = $(printf '{"name":"lsh","items":[1,2,3],"ok":true,"empty":null}').from_json()
-        let parsed_alias = $(printf '{"name":"lsh"}').json()
+        let parsed = $(echo -n '{"name":"lsh","items":[1,2,3],"ok":true,"empty":null}').from_json()
+        let parsed_alias = $(echo -n '{"name":"lsh"}').json()
         let parsed_name = $parsed.name
         let parsed_item = $parsed.items[1]
         let parsed_ok = $parsed.ok
@@ -1789,7 +1805,7 @@ fn test_json_command_result_method_and_global() {
         let str_hello = $str_parsed.hello
         let str_num = $str_parsed.num
 
-        let from_cmd = $json.from_json($(printf '{"a":10,"b":"ok"}'))
+        let from_cmd = $json.from_json($(echo -n '{"a":10,"b":"ok"}'))
         let from_cmd_a = $from_cmd.a
 
         let obj = { b = 2, a = "hi\nthere", arr = [true, false] }

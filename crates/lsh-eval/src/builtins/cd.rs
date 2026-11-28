@@ -31,6 +31,16 @@ fn normalize_logical_path(path: &Path) -> PathBuf {
 
     // Never allow an absolute path normalization to lose its root.
     if is_absolute && !normalized.is_absolute() {
+        let mut root = PathBuf::new();
+        for component in path.components() {
+            match component {
+                Component::Prefix(_) | Component::RootDir => root.push(component.as_os_str()),
+                _ => break,
+            }
+        }
+        if !root.as_os_str().is_empty() {
+            return root;
+        }
         return PathBuf::from("/");
     }
 
@@ -55,7 +65,7 @@ pub fn cd<R: io::Read, W: io::Write, WE: io::Write>(
         let current_logical_pwd = if let Some(Value::String(pwd)) = eval.get_var(0, "PWD") {
             PathBuf::from(pwd)
         } else {
-            env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+            paths::strip_verbatim_prefix(env::current_dir().unwrap_or_else(|_| PathBuf::from(".")))
         };
 
         let expanded_arg = paths::expand_tilde(PathBuf::from(arg));

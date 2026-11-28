@@ -101,11 +101,22 @@ impl Evaluator {
             return 1;
         };
 
+        #[cfg(unix)]
         let pgid = job.pgid;
+        #[cfg(unix)]
         let pids = job.pids.clone();
         let cmd = job.command.clone();
         #[cfg(unix)]
         let saved_termios = job.saved_termios;
+
+        #[cfg(not(unix))]
+        if matches!(job.state, JobState::Stopped(_)) {
+            let _ = writeln!(
+                ctx.err,
+                "fg: resuming stopped jobs is not supported on Windows"
+            );
+            return 1;
+        }
 
         let _ = writeln!(ctx.out, "{cmd}");
 
@@ -175,7 +186,17 @@ impl Evaluator {
         }
         #[cfg(not(unix))]
         {
-            0
+            let Some(job) = self.job_manager.remove_job(job_id) else {
+                return 1;
+            };
+            let mut last_code = 0;
+            for mut child in job.children {
+                match child.wait() {
+                    Ok(status) => last_code = status.code().unwrap_or(1),
+                    Err(_) => last_code = 1,
+                }
+            }
+            last_code
         }
     }
 

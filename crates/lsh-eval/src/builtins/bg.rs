@@ -21,7 +21,9 @@ pub fn bg<R: io::Read, W: io::Write, WE: io::Write>(
         return 1;
     };
 
+    #[cfg(unix)]
     let pgid = job.pgid;
+    #[cfg(unix)]
     let cmd = job.command.clone();
 
     if matches!(job.state, JobState::Running) {
@@ -30,12 +32,23 @@ pub fn bg<R: io::Read, W: io::Write, WE: io::Write>(
     }
 
     #[cfg(unix)]
-    unsafe {
-        libc::killpg(pgid, libc::SIGCONT);
+    {
+        unsafe {
+            libc::killpg(pgid, libc::SIGCONT);
+        }
+
+        job.state = JobState::Running;
+        let _ = writeln!(ctx.out, "[{job_id}]+  {cmd} &");
+
+        0
     }
 
-    job.state = JobState::Running;
-    let _ = writeln!(ctx.out, "[{job_id}]+  {cmd} &");
-
-    0
+    #[cfg(not(unix))]
+    {
+        let _ = writeln!(
+            ctx.err,
+            "bg: job suspension/resumption is not supported on Windows"
+        );
+        1
+    }
 }

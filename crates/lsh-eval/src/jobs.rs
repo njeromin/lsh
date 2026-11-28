@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+#[cfg(unix)]
 use lsh_sys::signals::{ProcessStatus, wait_pid_status};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -9,7 +10,6 @@ pub enum JobState {
     Done(i32),
 }
 
-#[derive(Clone)]
 pub struct Job {
     pub id: usize,
     pub pgid: i32,
@@ -21,6 +21,8 @@ pub struct Job {
     pub saved_termios: Option<libc::termios>,
     #[cfg(not(unix))]
     pub saved_termios: Option<()>,
+    #[cfg(not(unix))]
+    pub children: Vec<std::process::Child>,
 }
 
 impl std::fmt::Debug for Job {
@@ -66,6 +68,22 @@ impl JobManager {
         #[cfg(unix)] saved_termios: Option<libc::termios>,
         #[cfg(not(unix))] saved_termios: Option<()>,
     ) -> usize {
+        self.add_job_with_children(pgid, pids, command, state, saved_termios, Vec::new())
+    }
+
+    pub fn add_job_with_children(
+        &mut self,
+        pgid: i32,
+        pids: Vec<i32>,
+        command: String,
+        state: JobState,
+        #[cfg(unix)] saved_termios: Option<libc::termios>,
+        #[cfg(not(unix))] saved_termios: Option<()>,
+        children: Vec<std::process::Child>,
+    ) -> usize {
+        #[cfg(unix)]
+        let _ = children;
+
         let id = self.next_id();
         let job = Job {
             id,
@@ -75,6 +93,8 @@ impl JobManager {
             state,
             notified: false,
             saved_termios,
+            #[cfg(not(unix))]
+            children,
         };
         self.jobs.insert(id, job);
         self.update_current_after_insert(id);
@@ -239,6 +259,32 @@ impl JobManager {
             }
         }
 
+        #[cfg(not(unix))]
+        for job in self.jobs.values_mut() {
+            if !matches!(job.state, JobState::Running) || job.children.is_empty() {
+                continue;
+            }
+            let mut all_done = true;
+            let mut last_code = 0;
+            for child in &mut job.children {
+                match child.try_wait() {
+                    Ok(Some(status)) => {
+                        last_code = status.code().unwrap_or(1);
+                    }
+                    Ok(None) => {
+                        all_done = false;
+                    }
+                    Err(_) => {
+                        last_code = 1;
+                    }
+                }
+            }
+            if all_done {
+                job.state = JobState::Done(last_code);
+                notifications.push((job.id, JobState::Done(last_code), job.command.clone()));
+            }
+        }
+
         // Clean up Done jobs that have been collected for notification
         for (id, state, _) in &notifications {
             if matches!(state, JobState::Done(_)) {
@@ -285,7 +331,7 @@ impl JobManager {
             let status_str = match &job.state {
                 JobState::Running => "Running".to_string(),
                 JobState::Stopped(sig) => {
-                    if *sig == libc::SIGTSTP || *sig == libc::SIGSTOP {
+                    if lsh_sys::signals::is_stop_signal(*sig) {
                         "Stopped".to_string()
                     } else {
                         format!("Stopped ({sig})")

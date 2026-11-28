@@ -7,9 +7,10 @@ use lsh_syntax::{
 
 #[cfg(unix)]
 use lsh_sys::signals::{
-    ProcessStatus, SIGINT, TerminalForegroundGuard, get_terminal_attributes, is_interactive_tty,
-    reset_child_signals_pre_exec, restore_shell_termios, signal_exit_code, wait_pid_status,
+    ProcessStatus, SIGINT, get_terminal_attributes, reset_child_signals_pre_exec,
+    restore_shell_termios, signal_exit_code, wait_pid_status,
 };
+use lsh_sys::signals::{TerminalForegroundGuard, is_interactive_tty};
 
 use crate::{
     eval::{EvalError, Evaluator, cmds, value::Value},
@@ -187,13 +188,14 @@ impl Evaluator {
         input: Vec<u8>,
         capture_output: bool,
     ) -> (i32, Vec<u8>, Vec<u8>) {
-        use std::process::{Command, Stdio};
+        use std::process::Stdio;
 
         let total_stages = stages.len();
         if total_stages == 0 {
             return (0, vec![], vec![]);
         }
 
+        #[cfg(unix)]
         let pipeline_cmd_summary = stages
             .iter()
             .map(|s| {
@@ -214,7 +216,7 @@ impl Evaluator {
             let is_first = i == 0;
             let is_last = i + 1 == total_stages;
 
-            let mut c = Command::new(&stage.cmd);
+            let mut c = cmds::build_external_command(&stage.cmd);
             c.args(stage.args);
             c.envs(
                 stage
@@ -734,7 +736,7 @@ impl Evaluator {
         inner: &CommandExpr,
         scope_indices: &mut Vec<usize>,
     ) -> Result<CommandOutput, EvalError> {
-        use std::process::{Command, Stdio};
+        use std::process::Stdio;
 
         match inner {
             CommandExpr::Call {
@@ -781,7 +783,7 @@ impl Evaluator {
                         },
                     )?;
 
-                let mut c = Command::new(&res_cmd);
+                let mut c = cmds::build_external_command(&res_cmd);
                 c.args(&all_args);
                 c.envs(
                     env_assignment_values
@@ -816,6 +818,12 @@ impl Evaluator {
                         c.pre_exec(reset_child_signals_pre_exec);
                     }
                 }
+                #[cfg(windows)]
+                {
+                    use std::os::windows::process::CommandExt;
+                    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+                    c.creation_flags(CREATE_NEW_PROCESS_GROUP);
+                }
 
                 match c.spawn() {
                     Ok(child) => {
@@ -826,12 +834,13 @@ impl Evaluator {
                             format!("{res_cmd} {} &", all_args.join(" "))
                         };
 
-                        let job_id = self.job_manager.add_job(
+                        let job_id = self.job_manager.add_job_with_children(
                             child_pid,
                             vec![child_pid],
                             full_cmd,
                             JobState::Running,
                             None,
+                            vec![child],
                         );
 
                         use std::io::Write as _;
@@ -933,7 +942,7 @@ impl Evaluator {
                     let is_first = i == 0;
                     let is_last = i + 1 == total_stages;
 
-                    let mut c = Command::new(&stage.cmd);
+                    let mut c = cmds::build_external_command(&stage.cmd);
                     c.args(stage.args);
                     c.envs(
                         stage
@@ -953,6 +962,12 @@ impl Evaluator {
                         unsafe {
                             c.pre_exec(reset_child_signals_pre_exec);
                         }
+                    }
+                    #[cfg(windows)]
+                    {
+                        use std::os::windows::process::CommandExt;
+                        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+                        c.creation_flags(CREATE_NEW_PROCESS_GROUP);
                     }
 
                     if is_first {
@@ -1010,12 +1025,13 @@ impl Evaluator {
                 }
 
                 let pids: Vec<i32> = children.iter().map(|c| c.id() as i32).collect();
-                let job_id = self.job_manager.add_job(
+                let job_id = self.job_manager.add_job_with_children(
                     leader_pid,
                     pids,
                     pipeline_cmd_summary,
                     JobState::Running,
                     None,
+                    children,
                 );
 
                 use std::io::Write as _;

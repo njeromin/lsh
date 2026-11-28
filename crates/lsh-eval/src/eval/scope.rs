@@ -14,7 +14,16 @@ pub struct Scope {
 
 impl Evaluator {
     pub fn is_exported(&self, name: &str) -> bool {
-        self.exported_vars.contains(name)
+        #[cfg(windows)]
+        {
+            self.exported_vars
+                .iter()
+                .any(|k| k.eq_ignore_ascii_case(name))
+        }
+        #[cfg(not(windows))]
+        {
+            self.exported_vars.contains(name)
+        }
     }
 
     pub fn export_var(&mut self, name: &str, value: &str) {

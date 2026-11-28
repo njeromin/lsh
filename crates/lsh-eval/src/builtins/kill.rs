@@ -1,53 +1,11 @@
 use std::io;
 
 use lsh_syntax::print_error;
+use lsh_sys::signals::{SIGTERM, is_terminating_signal, parse_signal};
 
-use crate::{eval::Evaluator, io::IoCtx, jobs::JobState};
-
-fn parse_signal(s: &str) -> Option<i32> {
-    let clean = s
-        .trim()
-        .trim_start_matches('-')
-        .trim_start_matches("SIG")
-        .trim_start_matches("sig");
-
-    if let Ok(num) = clean.parse::<i32>() {
-        return Some(num);
-    }
-
-    match clean.to_ascii_uppercase().as_str() {
-        "HUP" => Some(libc::SIGHUP),
-        "INT" => Some(libc::SIGINT),
-        "QUIT" => Some(libc::SIGQUIT),
-        "ILL" => Some(libc::SIGILL),
-        "TRAP" => Some(libc::SIGTRAP),
-        "ABRT" => Some(libc::SIGABRT),
-        "BUS" => Some(libc::SIGBUS),
-        "FPE" => Some(libc::SIGFPE),
-        "KILL" => Some(libc::SIGKILL),
-        "USR1" => Some(libc::SIGUSR1),
-        "SEGV" => Some(libc::SIGSEGV),
-        "USR2" => Some(libc::SIGUSR2),
-        "PIPE" => Some(libc::SIGPIPE),
-        "ALRM" => Some(libc::SIGALRM),
-        "TERM" => Some(libc::SIGTERM),
-        "CONT" => Some(libc::SIGCONT),
-        "STOP" => Some(libc::SIGSTOP),
-        "TSTP" => Some(libc::SIGTSTP),
-        "TTIN" => Some(libc::SIGTTIN),
-        "TTOU" => Some(libc::SIGTTOU),
-        "CHLD" => Some(libc::SIGCHLD),
-        _ => None,
-    }
-}
-
-fn is_terminating_signal(sig: i32) -> bool {
-    sig == libc::SIGTERM
-        || sig == libc::SIGKILL
-        || sig == libc::SIGINT
-        || sig == libc::SIGHUP
-        || sig == libc::SIGQUIT
-}
+#[cfg(unix)]
+use crate::jobs::JobState;
+use crate::{eval::Evaluator, io::IoCtx};
 
 pub fn kill<R: io::Read, W: io::Write, WE: io::Write>(
     eval: &mut Evaluator,
@@ -62,7 +20,7 @@ pub fn kill<R: io::Read, W: io::Write, WE: io::Write>(
         return 1;
     }
 
-    let mut sig = libc::SIGTERM;
+    let mut sig = SIGTERM;
     let mut targets = Vec::new();
     let mut i = 0;
 
@@ -120,30 +78,75 @@ pub fn kill<R: io::Read, W: io::Write, WE: io::Write>(
         {
             match eval.job_manager.find_by_spec(&target) {
                 Ok(job_id) => {
-                    let Some(job) = eval.job_manager.get_job(job_id) else {
-                        print_error(&mut ctx.err, &format!("kill: job {job_id} not found"));
-                        exit_code = 1;
-                        continue;
-                    };
-                    let pgid = job.pgid;
-                    let was_stopped = matches!(job.state, JobState::Stopped(_));
-
                     #[cfg(unix)]
-                    unsafe {
-                        let ret = libc::killpg(pgid, sig);
-                        if ret != 0 {
-                            // Fallback to sending to individual pids
-                            for &pid in &job.pids {
-                                libc::kill(pid, sig);
+                    {
+                        let Some(job) = eval.job_manager.get_job(job_id) else {
+                            print_error(&mut ctx.err, &format!("kill: job {job_id} not found"));
+                            exit_code = 1;
+                            continue;
+                        };
+                        let pgid = job.pgid;
+                        let was_stopped = matches!(job.state, JobState::Stopped(_));
+
+                        unsafe {
+                            let ret = libc::killpg(pgid, sig);
+                            if ret != 0 {
+                                // Fallback to sending to individual pids
+                                for &pid in &job.pids {
+                                    libc::kill(pid, sig);
+                                }
+                            }
+                            // If job was stopped and we sent a terminating signal,
+                            // wake it with SIGCONT so it can receive the signal and die
+                            if was_stopped && is_terminating_signal(sig) {
+                                libc::killpg(pgid, libc::SIGCONT);
+                                for &pid in &job.pids {
+                                    libc::kill(pid, libc::SIGCONT);
+                                }
                             }
                         }
-                        // If job was stopped and we sent a terminating signal,
-                        // wake it with SIGCONT so it can receive the signal and die
-                        if was_stopped && is_terminating_signal(sig) {
-                            libc::killpg(pgid, libc::SIGCONT);
-                            for &pid in &job.pids {
-                                libc::kill(pid, libc::SIGCONT);
+                    }
+
+                    #[cfg(not(unix))]
+                    {
+                        let Some(job_mut) = eval.job_manager.get_job_mut(job_id) else {
+                            print_error(&mut ctx.err, &format!("kill: job {job_id} not found"));
+                            exit_code = 1;
+                            continue;
+                        };
+
+                        if sig == 0 {
+                            continue;
+                        } else if is_terminating_signal(sig) {
+                            if !job_mut.children.is_empty() {
+                                for child in &mut job_mut.children {
+                                    if let Err(err) = child.kill()
+                                        && err.kind() != io::ErrorKind::InvalidInput
+                                    {
+                                        print_error(
+                                            &mut ctx.err,
+                                            &format!("kill: ({}) - {err}", child.id()),
+                                        );
+                                        exit_code = 1;
+                                    }
+                                }
+                            } else {
+                                for &pid in &job_mut.pids {
+                                    if let Err(err) = lsh_sys::signals::send_signal(pid, sig) {
+                                        print_error(
+                                            &mut ctx.err,
+                                            &format!("kill: ({pid}) - {err}"),
+                                        );
+                                        exit_code = 1;
+                                    }
+                                }
                             }
+                        } else {
+                            print_error(
+                                &mut ctx.err,
+                                &format!("kill: signal {sig} is not supported on Windows"),
+                            );
+                            exit_code = 1;
                         }
                     }
                 }
@@ -153,33 +156,41 @@ pub fn kill<R: io::Read, W: io::Write, WE: io::Write>(
                 }
             }
         } else if let Ok(pid) = target.parse::<i32>() {
-            let was_stopped = eval
-                .job_manager
-                .find_by_pid_mut(pid)
-                .is_some_and(|j| matches!(j.state, JobState::Stopped(_)))
-                || eval
-                    .job_manager
-                    .find_by_pgid(pid.abs())
-                    .is_some_and(|j| matches!(j.state, JobState::Stopped(_)));
-
             #[cfg(unix)]
-            unsafe {
-                let res = if pid < 0 {
-                    libc::killpg(-pid, sig)
-                } else {
-                    libc::kill(pid, sig)
-                };
-                if res != 0 {
-                    let err = io::Error::last_os_error();
-                    print_error(&mut ctx.err, &format!("kill: ({pid}) - {err}"));
-                    exit_code = 1;
-                } else if was_stopped && is_terminating_signal(sig) {
-                    if pid < 0 {
-                        libc::killpg(-pid, libc::SIGCONT);
+            {
+                let was_stopped = eval
+                    .job_manager
+                    .find_by_pid_mut(pid)
+                    .is_some_and(|j| matches!(j.state, JobState::Stopped(_)))
+                    || eval
+                        .job_manager
+                        .find_by_pgid(pid.abs())
+                        .is_some_and(|j| matches!(j.state, JobState::Stopped(_)));
+
+                unsafe {
+                    let res = if pid < 0 {
+                        libc::killpg(-pid, sig)
                     } else {
-                        libc::kill(pid, libc::SIGCONT);
+                        libc::kill(pid, sig)
+                    };
+                    if res != 0 {
+                        let err = io::Error::last_os_error();
+                        print_error(&mut ctx.err, &format!("kill: ({pid}) - {err}"));
+                        exit_code = 1;
+                    } else if was_stopped && is_terminating_signal(sig) {
+                        if pid < 0 {
+                            libc::killpg(-pid, libc::SIGCONT);
+                        } else {
+                            libc::kill(pid, libc::SIGCONT);
+                        }
                     }
                 }
+            }
+
+            #[cfg(not(unix))]
+            if let Err(err) = lsh_sys::signals::send_signal(pid, sig) {
+                print_error(&mut ctx.err, &format!("kill: ({pid}) - {err}"));
+                exit_code = 1;
             }
         } else {
             print_error(

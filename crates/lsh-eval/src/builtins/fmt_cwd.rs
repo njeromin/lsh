@@ -16,7 +16,7 @@ pub fn format_cwd(path: &Path, home_dir: &Path) -> String {
         if stripped.is_empty() {
             "~".to_string()
         } else {
-            format!("~/{}", stripped)
+            format!("~{}{}", std::path::MAIN_SEPARATOR, stripped)
         }
     } else {
         path.to_string_lossy().into_owned()
@@ -34,6 +34,21 @@ pub fn resolve_home_dir(eval: &Evaluator) -> Option<PathBuf> {
         && !home.is_empty()
     {
         return Some(PathBuf::from(home));
+    }
+
+    #[cfg(windows)]
+    {
+        if let Some(Value::String(home)) = eval.get_var(0, "USERPROFILE")
+            && !home.is_empty()
+        {
+            return Some(PathBuf::from(home));
+        }
+
+        if let Ok(home) = env::var("USERPROFILE")
+            && !home.is_empty()
+        {
+            return Some(PathBuf::from(home));
+        }
     }
 
     dirs::home_dir()

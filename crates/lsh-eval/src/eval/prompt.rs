@@ -93,10 +93,10 @@ impl Evaluator {
                         Value::Bool(b) => b.to_string(),
                         _ => String::new(),
                     };
-                    let cleaned = if text == "\n" || is_newline {
+                    let cleaned = if text == "\n" || text == "\r\n" || is_newline {
                         text
                     } else {
-                        text.trim_end_matches('\n').to_string()
+                        text.trim_end_matches(['\r', '\n']).to_string()
                     };
                     if !cleaned.is_empty() {
                         rendered.push(cleaned);
@@ -117,7 +117,7 @@ impl Evaluator {
                         } else {
                             "\x1b[35m›\x1b[0m ".to_string()
                         };
-                        let cleaned = text.trim_end_matches('\n').to_string();
+                        let cleaned = text.trim_end_matches(['\r', '\n']).to_string();
                         if !cleaned.is_empty() {
                             rendered.push(cleaned);
                         }
@@ -132,7 +132,7 @@ impl Evaluator {
                             Value::Bool(b) => b.to_string(),
                             _ => String::new(),
                         };
-                        let cleaned = text.trim_end_matches('\n').to_string();
+                        let cleaned = text.trim_end_matches(['\r', '\n']).to_string();
                         if !cleaned.is_empty() {
                             rendered.push(cleaned);
                         }
@@ -153,7 +153,7 @@ impl Evaluator {
                                     Value::Bool(b) => b.to_string(),
                                     _ => String::new(),
                                 };
-                                let cleaned = text.trim_end_matches('\n').to_string();
+                                let cleaned = text.trim_end_matches(['\r', '\n']).to_string();
                                 if !cleaned.is_empty() {
                                     rendered.push(cleaned);
                                 }
@@ -168,7 +168,7 @@ impl Evaluator {
                         }
                     } else {
                         // Direct string!
-                        let cleaned = s.trim_end_matches('\n').to_string();
+                        let cleaned = s.trim_end_matches(['\r', '\n']).to_string();
                         if !cleaned.is_empty() {
                             rendered.push(cleaned);
                         }
