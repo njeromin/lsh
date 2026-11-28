@@ -102,14 +102,48 @@ impl CompletionRegistry {
         result
     }
 
+    fn lookup_rule(&self, cmd: &str) -> Option<&CompletionRule> {
+        let base_cmd = cmd.rsplit(['/', '\\']).next().unwrap_or(cmd);
+        if let Some(rule) = self.rules.get(base_cmd) {
+            return Some(rule);
+        }
+
+        #[cfg(windows)]
+        {
+            let lower = base_cmd.to_ascii_lowercase();
+            for ext in [".exe", ".cmd", ".bat"] {
+                if let Some(stem) = lower.strip_suffix(ext) {
+                    let original_stem = &base_cmd[..stem.len()];
+                    if let Some(rule) = self.rules.get(original_stem) {
+                        return Some(rule);
+                    }
+                    if let Some(rule) = self
+                        .rules
+                        .iter()
+                        .find(|(k, _)| k.eq_ignore_ascii_case(original_stem))
+                        .map(|(_, v)| v)
+                    {
+                        return Some(rule);
+                    }
+                }
+            }
+            self.rules
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(base_cmd))
+                .map(|(_, v)| v)
+        }
+
+        #[cfg(not(windows))]
+        None
+    }
+
     pub fn resolve(
         &self,
         cmd: &str,
         args: &[String],
         cur_word: &str,
     ) -> Option<CompletionResolution> {
-        let base_cmd = cmd.rsplit('/').next().unwrap_or(cmd);
-        let mut current = self.rules.get(base_cmd)?;
+        let mut current = self.lookup_rule(cmd)?;
 
         // Walk through recognized subcommands in args
         for arg in args {
@@ -219,7 +253,29 @@ impl CompletionRegistry {
 }
 
 fn run_exec_command(cmd_str: &str) -> Vec<CandidateSpec> {
+    #[cfg(unix)]
     let output = Command::new("sh").arg("-c").arg(cmd_str).output();
+
+    #[cfg(windows)]
+    let output = {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let single_line = cmd_str.replace(['\r', '\n'], " ");
+        Command::new("cmd")
+            .raw_arg(format!("/S /C \"{single_line}\""))
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+    };
+
+    #[cfg(not(any(unix, windows)))]
+    let output: std::io::Result<std::process::Output> = {
+        let _ = cmd_str;
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "dynamic completions are not supported on this platform",
+        ))
+    };
+
     if let Ok(out) = output
         && out.status.success()
     {

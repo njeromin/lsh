@@ -53,10 +53,20 @@ pub fn populate_kill_rules(rules: &mut HashMap<String, CompletionRule>) {
         CandidateSpec::from_raw("-l:List all signal names", CompletionKind::Flag),
         CandidateSpec::from_raw("-s:Specify signal to be sent", CompletionKind::Flag),
     ];
-    kill_rule.exec = Some(
-        "ps -u \"$USER\" -o pid=,comm= 2>/dev/null | awk '{pid=$1; $1=\"\"; sub(/^[[:space:]]+/, \"\"); print pid \":\" $0}'"
-            .to_string(),
-    );
+    #[cfg(unix)]
+    {
+        kill_rule.exec = Some(
+            "ps -u \"$USER\" -o pid=,comm= 2>/dev/null | awk '{pid=$1; $1=\"\"; sub(/^[[:space:]]+/, \"\"); print pid \":\" $0}'"
+                .to_string(),
+        );
+    }
+    #[cfg(not(unix))]
+    {
+        kill_rule.exec = Some(
+            "powershell -NoProfile -NonInteractive -Command \"Get-Process | ForEach-Object { '{0}:{1}' -f $_.Id, $_.ProcessName }\" 2>nul"
+                .to_string(),
+        );
+    }
     rules.insert("kill".to_string(), kill_rule);
 }
 

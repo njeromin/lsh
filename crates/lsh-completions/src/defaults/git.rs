@@ -30,11 +30,25 @@ pub fn populate_git_rules(rules: &mut HashMap<String, CompletionRule>) {
         ),
     ];
 
-    let branch_exec = "git branch -a --format='%(refname:short)' 2>/dev/null";
-    let local_branch_exec = "git branch --format='%(refname:short)' 2>/dev/null";
-    let remote_exec = "git remote 2>/dev/null | awk '{print $1 \":Remote repository\"}'";
-    let stash_exec = "git stash list --format='%gd:%gs' 2>/dev/null";
-    let tag_exec = "git tag -l 2>/dev/null | awk '{print $1 \":Git tag\"}'";
+    #[cfg(unix)]
+    let (branch_exec, local_branch_exec, remote_exec, stash_exec, tag_exec, join_sep) = (
+        "git branch -a --format='%(refname:short)' 2>/dev/null",
+        "git branch --format='%(refname:short)' 2>/dev/null",
+        "git remote 2>/dev/null | awk '{print $1 \":Remote repository\"}'",
+        "git stash list --format='%gd:%gs' 2>/dev/null",
+        "git tag -l 2>/dev/null | awk '{print $1 \":Git tag\"}'",
+        "; ",
+    );
+
+    #[cfg(not(unix))]
+    let (branch_exec, local_branch_exec, remote_exec, stash_exec, tag_exec, join_sep) = (
+        "git branch -a --format=%(refname:short) 2>nul",
+        "git branch --format=%(refname:short) 2>nul",
+        "(for /f %r in ('git remote 2^>nul') do @echo %r:Remote repository)",
+        "git stash list --format=%gd:%gs 2>nul",
+        "(for /f %t in ('git tag -l 2^>nul') do @echo %t:Git tag)",
+        " & ",
+    );
 
     // 1. add
     let mut add_rule = CompletionRule::new().with_description("Add file contents to the index");
@@ -431,7 +445,7 @@ pub fn populate_git_rules(rules: &mut HashMap<String, CompletionRule>) {
         CandidateSpec::from_raw("-q:Be quiet", CompletionKind::Flag),
         CandidateSpec::from_raw("--quiet:Be quiet", CompletionKind::Flag),
     ];
-    push_rule.exec = Some(format!("{remote_exec}; {local_branch_exec}"));
+    push_rule.exec = Some(format!("{remote_exec}{join_sep}{local_branch_exec}"));
     git_rule.subcommands.insert("push".to_string(), push_rule);
 
     // 10. pull
@@ -458,7 +472,7 @@ pub fn populate_git_rules(rules: &mut HashMap<String, CompletionRule>) {
         CandidateSpec::from_raw("-q:Be quiet", CompletionKind::Flag),
         CandidateSpec::from_raw("--quiet:Be quiet", CompletionKind::Flag),
     ];
-    pull_rule.exec = Some(format!("{remote_exec}; {local_branch_exec}"));
+    pull_rule.exec = Some(format!("{remote_exec}{join_sep}{local_branch_exec}"));
     git_rule.subcommands.insert("pull".to_string(), pull_rule);
 
     // 11. fetch

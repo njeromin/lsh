@@ -2,7 +2,11 @@ use std::collections::HashMap;
 
 use crate::types::{CandidateSpec, CompletionKind, CompletionRule};
 
+#[cfg(unix)]
 pub const PKG_SCRIPTS_CMD: &str = "node -e \"const p=require('./package.json');Object.entries(p.scripts||{}).forEach(([k,v])=>console.log(k+':'+v.slice(0,50)))\" 2>/dev/null || awk -F'\"' '/\"scripts\"[[:space:]]*:[[:space:]]*\\{/,/\\}/ {if ($2 != \"\" && $2 != \"scripts\") print $2}' package.json 2>/dev/null";
+
+#[cfg(not(unix))]
+pub const PKG_SCRIPTS_CMD: &str = "node -e \"const p=require('./package.json');Object.entries(p.scripts||{}).forEach(([k,v])=>console.log(k+':'+v.slice(0,50)))\" 2>nul || powershell -NoProfile -NonInteractive -Command \"if (Test-Path package.json) { $j = Get-Content package.json -Raw | ConvertFrom-Json; if ($j.scripts) { $j.scripts.PSObject.Properties | ForEach-Object { $v = [string]$_.Value; '{0}:{1}' -f $_.Name, $v.Substring(0, [Math]::Min(50, $v.Length)) } } }\" 2>nul";
 
 pub fn populate_node_rules(rules: &mut HashMap<String, CompletionRule>) {
     // 1. npm

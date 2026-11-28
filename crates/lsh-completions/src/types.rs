@@ -92,8 +92,8 @@ impl CompletionItem {
 
     pub fn is_dir(&self) -> bool {
         self.kind == CompletionKind::Directory
-            || self.replacement.ends_with('/')
-            || self.display.ends_with('/')
+            || self.replacement.ends_with(['/', '\\'])
+            || self.display.ends_with(['/', '\\'])
     }
 
     fn file_nerd_icon(filename: &str) -> (&'static str, &'static str) {
@@ -119,9 +119,12 @@ impl CompletionItem {
                 "rs" => ("\u{e7a8}", "\x1b[38;5;208m"),
                 "toml" | "yaml" | "yml" | "json" | "ini" | "conf" => ("\u{e615}", "\x1b[33m"),
                 "md" | "markdown" => ("\u{f48a}", "\x1b[36m"),
-                "sh" | "bash" | "zsh" | "lsh" => ("\u{f489}", "\x1b[32m"),
+                "sh" | "bash" | "zsh" | "lsh" | "exe" | "msi" | "bat" | "cmd" | "ps1" => {
+                    ("\u{f489}", "\x1b[32m")
+                }
                 "nix" => ("\u{f313}", "\x1b[34m"),
                 "lock" => ("\u{f023}", "\x1b[38;5;245m"),
+                "dll" => ("\u{e615}", "\x1b[33m"),
                 "py" => ("\u{e606}", "\x1b[34m"),
                 "js" | "mjs" | "cjs" => ("\u{e60c}", "\x1b[33m"),
                 "ts" => ("\u{e628}", "\x1b[34m"),

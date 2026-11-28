@@ -94,7 +94,17 @@ pub fn populate_make_rules(rules: &mut HashMap<String, CompletionRule>) {
         CandidateSpec::from_raw("-h:Print make help and exit", CompletionKind::Flag),
         CandidateSpec::from_raw("--help:Print make help and exit", CompletionKind::Flag),
     ];
-    make_rule.exec = Some("awk -F':' '/^[a-zA-Z0-9_.-]+[[:space:]]*:/ && $1 !~ /^\\./ && $1 !~ /=/ {sub(/[[:space:]]+$/, \"\", $1); print $1\":Makefile target\"}' [mM]akefile GNUmakefile 2>/dev/null | sort -u".to_string());
+    #[cfg(unix)]
+    {
+        make_rule.exec = Some("awk -F':' '/^[a-zA-Z0-9_.-]+[[:space:]]*:/ && $1 !~ /^\\./ && $1 !~ /=/ {sub(/[[:space:]]+$/, \"\", $1); print $1\":Makefile target\"}' [mM]akefile GNUmakefile 2>/dev/null | sort -u".to_string());
+    }
+    #[cfg(not(unix))]
+    {
+        make_rule.exec = Some(
+            "powershell -NoProfile -NonInteractive -Command \"$seen=@{}; foreach($f in @('Makefile','makefile','GNUmakefile')){ if(Test-Path $f){ foreach($l in Get-Content $f){ if($l -match '^([a-zA-Z0-9_.-]+)\\s*:([^=]|$)' -and $Matches[1] -notmatch '^\\.'){ $seen[$Matches[1]]=1 } } } }; $seen.Keys | Sort-Object | ForEach-Object { $_ + ':Makefile target' }\" 2>nul"
+                .to_string(),
+        );
+    }
     rules.insert("make".to_string(), make_rule);
 }
 

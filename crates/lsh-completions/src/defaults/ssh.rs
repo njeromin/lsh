@@ -65,7 +65,17 @@ pub fn populate_ssh_rules(rules: &mut HashMap<String, CompletionRule>) {
         ),
         CandidateSpec::from_raw("-V:Display version number and exit", CompletionKind::Flag),
     ];
-    ssh_rule.exec = Some("{ awk '/^[[:space:]]*Host[[:space:]]+/ {for (i=2; i<=NF; i++) if ($i !~ /[*?]/) print $i\":SSH Config Host\"}' ~/.ssh/config 2>/dev/null; awk '{split($1, a, \",\"); for (i in a) if (a[i] !~ /^\\|/ && a[i] !~ /[*?]/) print a[i]\":Known Host\"}' ~/.ssh/known_hosts 2>/dev/null; } | awk -F: '!seen[$1]++'".to_string());
+    #[cfg(unix)]
+    {
+        ssh_rule.exec = Some("{ awk '/^[[:space:]]*Host[[:space:]]+/ {for (i=2; i<=NF; i++) if ($i !~ /[*?]/) print $i\":SSH Config Host\"}' ~/.ssh/config 2>/dev/null; awk '{split($1, a, \",\"); for (i in a) if (a[i] !~ /^\\|/ && a[i] !~ /[*?]/) print a[i]\":Known Host\"}' ~/.ssh/known_hosts 2>/dev/null; } | awk -F: '!seen[$1]++'".to_string());
+    }
+    #[cfg(not(unix))]
+    {
+        ssh_rule.exec = Some(
+            "powershell -NoProfile -NonInteractive -Command \"$seen=@{}; $cfg=Join-Path $env:USERPROFILE '.ssh\\config'; if(Test-Path $cfg){foreach($l in Get-Content $cfg){if($l -match '^\\s*Host\\s+(.+)'){foreach($h in ($Matches[1]-split'\\s+')){if($h -and $h -notmatch '[*?]' -and !$seen[$h]){$seen[$h]=1; Write-Output ($h+':SSH Config Host')}}}}}; $kh=Join-Path $env:USERPROFILE '.ssh\\known_hosts'; if(Test-Path $kh){foreach($l in Get-Content $kh){if($l -match '^([^\\s#|]+)'){foreach($h in ($Matches[1]-split',')){if($h -and $h -notmatch '[*?]' -and !$seen[$h]){$seen[$h]=1; Write-Output ($h+':Known Host')}}}}}\" 2>nul"
+                .to_string(),
+        );
+    }
     rules.insert("ssh".to_string(), ssh_rule);
 }
 
