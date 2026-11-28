@@ -35,6 +35,24 @@ jobs:
       - name: Run test suite
         run: cargo test --all-targets
 
+  verify-windows:
+    name: Verify (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Clippy lint
+        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+
+      - name: Run test suite
+        run: cargo test --workspace --all-targets
+
   nix:
     name: Nix Flake Check
     runs-on: ubuntu-latest
