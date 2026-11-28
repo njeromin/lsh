@@ -4,9 +4,11 @@ use crate::{eval::Evaluator, io::IoCtx};
 
 pub mod alias;
 pub mod bg;
+pub mod bool;
 pub mod cd;
 pub mod complete;
 pub mod disown;
+pub mod echo;
 pub mod exec;
 pub mod exit;
 pub mod export;
@@ -15,14 +17,16 @@ pub mod fmt_cwd;
 pub mod jobs;
 pub mod kill;
 pub mod plugin;
+pub mod pwd;
 pub mod source;
 pub mod wait;
+pub mod which;
 
 // pub type BuiltinFn<R, W, WE> = fn(&mut Evaluator, &mut lsh::IoCtx<R, W, WE>, Vec<String>);
 
 pub const BUILTIN_NAMES: &[&str] = &[
     "exit", "source", "exec", "alias", "cd", "fmt-cwd", "complete", "plugin", "export", "jobs",
-    "fg", "bg", "wait", "disown", "kill",
+    "fg", "bg", "wait", "disown", "kill", "echo", "true", "false", "pwd", "which",
 ];
 
 pub enum BuiltinKind {
@@ -41,6 +45,11 @@ pub enum BuiltinKind {
     Wait,
     Disown,
     Kill,
+    Echo,
+    True,
+    False,
+    Pwd,
+    Which,
 }
 
 pub struct BuiltinSpec {
@@ -110,6 +119,26 @@ pub fn lookup(name: &str) -> Option<BuiltinSpec> {
             name: "kill",
             kind: BuiltinKind::Kill,
         }),
+        "echo" => Some(BuiltinSpec {
+            name: "echo",
+            kind: BuiltinKind::Echo,
+        }),
+        "true" => Some(BuiltinSpec {
+            name: "true",
+            kind: BuiltinKind::True,
+        }),
+        "false" => Some(BuiltinSpec {
+            name: "false",
+            kind: BuiltinKind::False,
+        }),
+        "pwd" => Some(BuiltinSpec {
+            name: "pwd",
+            kind: BuiltinKind::Pwd,
+        }),
+        "which" => Some(BuiltinSpec {
+            name: "which",
+            kind: BuiltinKind::Which,
+        }),
         _ => None,
     }
 }
@@ -136,5 +165,10 @@ pub fn dispatch<R: io::Read, W: io::Write, WE: io::Write>(
         BuiltinKind::Wait => wait::wait(eval, ctx, args),
         BuiltinKind::Disown => disown::disown(eval, ctx, args),
         BuiltinKind::Kill => kill::kill(eval, ctx, args),
+        BuiltinKind::Echo => echo::echo(eval, ctx, args),
+        BuiltinKind::True => bool::true_cmd(eval, ctx, args),
+        BuiltinKind::False => bool::false_cmd(eval, ctx, args),
+        BuiltinKind::Pwd => pwd::pwd(eval, ctx, args),
+        BuiltinKind::Which => which::which(eval, ctx, args),
     }
 }

@@ -114,6 +114,49 @@ pub fn populate_builtin_rules(rules: &mut HashMap<String, CompletionRule>) {
         CandidateSpec::from_raw("-h:Mark job not to receive SIGHUP", CompletionKind::Flag),
     ];
     rules.insert("disown".to_string(), disown_rule);
+
+    let mut echo_rule =
+        CompletionRule::new().with_description("Write arguments to standard output");
+    echo_rule.candidates = vec![
+        CandidateSpec::from_raw("-n:Do not append a trailing newline", CompletionKind::Flag),
+        CandidateSpec::from_raw(
+            "-e:Enable interpretation of backslash escapes",
+            CompletionKind::Flag,
+        ),
+        CandidateSpec::from_raw(
+            "-E:Disable interpretation of backslash escapes",
+            CompletionKind::Flag,
+        ),
+    ];
+    rules.insert("echo".to_string(), echo_rule);
+
+    rules.insert(
+        "true".to_string(),
+        CompletionRule::new().with_description("Return a successful (0) exit status"),
+    );
+    rules.insert(
+        "false".to_string(),
+        CompletionRule::new().with_description("Return a non-zero (1) exit status"),
+    );
+
+    let mut pwd_rule =
+        CompletionRule::new().with_description("Print the current working directory");
+    pwd_rule.candidates = vec![
+        CandidateSpec::from_raw(
+            "-L:Print the logical current directory ($PWD)",
+            CompletionKind::Flag,
+        ),
+        CandidateSpec::from_raw(
+            "-P:Print the physical directory without symlinks",
+            CompletionKind::Flag,
+        ),
+    ];
+    rules.insert("pwd".to_string(), pwd_rule);
+
+    rules.insert(
+        "which".to_string(),
+        CompletionRule::new().with_description("Locate a command, alias, or builtin"),
+    );
 }
 
 pub use populate_builtin_rules as populate_rules;
