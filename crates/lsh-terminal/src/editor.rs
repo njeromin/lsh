@@ -14,10 +14,50 @@ pub enum CompletionContext<'a> {
     Path { command: &'a str },
 }
 
+pub fn is_windows_drive_path(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'/' | b'\\')
+}
+
+pub fn looks_like_explicit_path(s: &str) -> bool {
+    s.starts_with("./")
+        || s.starts_with("../")
+        || s.starts_with('/')
+        || s.starts_with(r".\")
+        || s.starts_with(r"..\")
+        || s.starts_with('\\')
+        || is_windows_drive_path(s)
+}
+
+#[cfg(any(windows, test))]
+fn parse_pathext(raw: Option<&str>) -> Vec<String> {
+    let val = raw
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(".COM;.EXE;.BAT;.CMD");
+    val.split(';')
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+#[cfg(any(windows, test))]
+fn extract_windows_executable_stem(name: &str, pathexts: &[String]) -> Option<String> {
+    let lower = name.to_ascii_lowercase();
+    for ext in pathexts {
+        if lower.ends_with(ext) && name.len() > ext.len() {
+            return Some(name[..name.len() - ext.len()].to_string());
+        }
+    }
+    None
+}
+
 pub fn extract_command_name(trimmed: &str) -> &str {
     let mut words = trimmed.split_whitespace();
     while let Some(word) = words.next() {
-        if word.contains('=') && !word.starts_with("./") && !word.starts_with('/') {
+        if word.contains('=') && !looks_like_explicit_path(word) {
             continue;
         }
         if (word == "builtin" || word == "command")
@@ -66,7 +106,7 @@ pub fn split_path_argument(sub: &str) -> (usize, &str, &str) {
         .unwrap_or(0);
     let path_arg = &sub[arg_start..];
 
-    if let Some(slash_idx) = path_arg.rfind('/') {
+    if let Some(slash_idx) = path_arg.rfind(['/', '\\']) {
         let dir_part = &path_arg[..=slash_idx];
         let file_prefix = &path_arg[slash_idx + 1..];
         (arg_start, dir_part, file_prefix)
@@ -116,11 +156,7 @@ pub fn parse_command_args(segment: &str) -> (Option<&str>, Vec<String>, &str, us
 
     while let Some((word, _)) = words.next() {
         let clean = word.trim_matches(|c| c == '"' || c == '\'');
-        if clean.contains('=')
-            && !clean.starts_with('-')
-            && !clean.starts_with("./")
-            && !clean.starts_with('/')
-        {
+        if clean.contains('=') && !clean.starts_with('-') && !looks_like_explicit_path(clean) {
             continue;
         }
         if (clean == "builtin" || clean == "command")
@@ -173,7 +209,7 @@ pub fn classify_completion_context(line: &str, pos: usize) -> CompletionContext<
     // If there is no whitespace in the current command segment, cursor is at command position
     // (unless typing an explicit path such as ./script, /bin/sh, or ../foo).
     if !trimmed.contains(char::is_whitespace) {
-        if trimmed.starts_with("./") || trimmed.starts_with('/') || trimmed.starts_with("../") {
+        if looks_like_explicit_path(trimmed) {
             return CompletionContext::Path { command: "" };
         }
 
@@ -191,6 +227,8 @@ pub fn classify_completion_context(line: &str, pos: usize) -> CompletionContext<
 
 pub fn scan_path_binaries() -> Vec<String> {
     let mut binaries = BTreeSet::new();
+    #[cfg(windows)]
+    let pathexts = parse_pathext(std::env::var("PATHEXT").ok().as_deref());
 
     if let Some(path_val) = std::env::var_os("PATH") {
         for dir in std::env::split_paths(&path_val) {
@@ -209,7 +247,11 @@ pub fn scan_path_binaries() -> Vec<String> {
                                 binaries.insert(name);
                             }
                         }
-                        #[cfg(not(unix))]
+                        #[cfg(windows)]
+                        if let Some(stem) = extract_windows_executable_stem(&name, &pathexts) {
+                            binaries.insert(stem);
+                        }
+                        #[cfg(not(any(unix, windows)))]
                         {
                             binaries.insert(name);
                         }
@@ -227,7 +269,7 @@ pub fn complete_filesystem_paths(dir_part: &str) -> Vec<(String, String, bool)> 
         PathBuf::from(".")
     } else if let Some(stripped) = dir_part.strip_prefix('~') {
         if let Some(home) = dirs::home_dir() {
-            home.join(stripped.trim_start_matches('/'))
+            home.join(stripped.trim_start_matches(['/', '\\']))
         } else {
             PathBuf::from(dir_part)
         }
@@ -417,11 +459,25 @@ impl LshCompleter {
             return true;
         }
 
-        if let Ok(binaries) = self.cached_binaries.read()
-            && (binaries.binary_search_by(|b| b.as_str().cmp(cmd)).is_ok()
-                || binaries.iter().any(|b| b == cmd))
-        {
-            return true;
+        if let Ok(binaries) = self.cached_binaries.read() {
+            #[cfg(windows)]
+            {
+                let lower = cmd.to_ascii_lowercase();
+                let candidate = [".exe", ".cmd", ".bat", ".com"]
+                    .iter()
+                    .find_map(|ext| lower.strip_suffix(ext))
+                    .map(|stem| &cmd[..stem.len()])
+                    .unwrap_or(cmd);
+                if binaries.iter().any(|b| b.eq_ignore_ascii_case(candidate)) {
+                    return true;
+                }
+            }
+            #[cfg(not(windows))]
+            if binaries.binary_search_by(|b| b.as_str().cmp(cmd)).is_ok()
+                || binaries.iter().any(|b| b == cmd)
+            {
+                return true;
+            }
         }
 
         false
@@ -524,8 +580,25 @@ impl LshCompleter {
                 let (arg_start, dir_part, file_prefix) = split_path_argument(sub);
                 let pairs = complete_filesystem_paths(dir_part);
 
-                let base_cmd = cmd_opt.unwrap_or("").rsplit('/').next().unwrap_or("");
-                let dirs_only = dirs_only_override || base_cmd == "cd" || base_cmd == "pushd";
+                let raw_base = cmd_opt
+                    .unwrap_or("")
+                    .rsplit(['/', '\\'])
+                    .next()
+                    .unwrap_or("");
+                #[cfg(windows)]
+                let dirs_only = {
+                    let lower = raw_base.to_ascii_lowercase();
+                    let base_cmd = [".exe", ".cmd", ".bat"]
+                        .iter()
+                        .find_map(|ext| lower.strip_suffix(ext))
+                        .map(|stem| &raw_base[..stem.len()])
+                        .unwrap_or(raw_base);
+                    dirs_only_override
+                        || base_cmd.eq_ignore_ascii_case("cd")
+                        || base_cmd.eq_ignore_ascii_case("pushd")
+                };
+                #[cfg(not(windows))]
+                let dirs_only = dirs_only_override || raw_base == "cd" || raw_base == "pushd";
 
                 let all_items: Vec<CompletionItem> = pairs
                     .into_iter()
@@ -966,5 +1039,42 @@ mod tests {
         helper.refresh_binaries_if_path_changed();
 
         assert_eq!(helper.cached_binaries().len(), initial_len);
+    }
+
+    #[test]
+    fn recognizes_windows_paths_and_drive_letters() {
+        assert!(is_windows_drive_path("C:/Users/alice"));
+        assert!(is_windows_drive_path(r"D:\dev\lsh"));
+        assert!(!is_windows_drive_path("C:"));
+        assert!(!is_windows_drive_path("foo:bar"));
+
+        assert_eq!(
+            classify_completion_context("C:/Users/a", 10),
+            CompletionContext::Path { command: "" }
+        );
+        assert_eq!(
+            classify_completion_context(r".\script", 8),
+            CompletionContext::Path { command: "" }
+        );
+        assert_eq!(split_path_argument(r"cd src\ma"), (3, r"src\", "ma"));
+        assert_eq!(
+            split_path_argument("cat C:/Users/al"),
+            (4, "C:/Users/", "al")
+        );
+    }
+
+    #[test]
+    fn parses_pathext_and_extracts_windows_stems() {
+        let exts = parse_pathext(Some(".COM;.EXE;.BAT;.CMD"));
+        assert_eq!(
+            extract_windows_executable_stem("git.EXE", &exts).as_deref(),
+            Some("git")
+        );
+        assert_eq!(
+            extract_windows_executable_stem("npm.cmd", &exts).as_deref(),
+            Some("npm")
+        );
+        assert_eq!(extract_windows_executable_stem("readme.txt", &exts), None);
+        assert_eq!(extract_windows_executable_stem(".exe", &exts), None);
     }
 }

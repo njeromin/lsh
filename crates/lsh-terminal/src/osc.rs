@@ -70,16 +70,51 @@ pub fn percent_encode_path(path: &str) -> String {
     encoded
 }
 
-/// Formats an OSC 7 working directory reporting escape sequence.
-pub fn format_7_cwd(path: &Path, hostname: &str) -> Option<String> {
-    let abs_path = std::path::absolute(path).ok()?;
-    let path_str = abs_path.to_str()?;
-    let encoded_path = percent_encode_path(path_str);
+fn format_7_cwd_from_abs(abs_str: &str, hostname: &str) -> String {
+    let without_verbatim = abs_str
+        .strip_prefix(r"\\?\UNC\")
+        .map(|unc| format!("//{unc}"))
+        .or_else(|| {
+            abs_str
+                .strip_prefix(r"\\?\")
+                .filter(|rest| {
+                    let bytes = rest.as_bytes();
+                    bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
+                })
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| abs_str.to_string());
+
+    let normalized = without_verbatim.replace('\\', "/");
+    let uri_path = if normalized.starts_with('/') {
+        normalized
+    } else {
+        format!("/{normalized}")
+    };
+
+    let bytes = uri_path.as_bytes();
+    let encoded_path = if bytes.len() >= 3
+        && bytes[0] == b'/'
+        && bytes[1].is_ascii_alphabetic()
+        && bytes[2] == b':'
+    {
+        format!("{}{}", &uri_path[..3], percent_encode_path(&uri_path[3..]))
+    } else {
+        percent_encode_path(&uri_path)
+    };
+
     let mut clean_hostname: String = hostname.chars().filter(|c| !c.is_control()).collect();
     if clean_hostname.is_empty() {
         clean_hostname = "localhost".to_string();
     }
-    Some(format!("\x1b]7;file://{clean_hostname}{encoded_path}\x07"))
+    format!("\x1b]7;file://{clean_hostname}{encoded_path}\x07")
+}
+
+/// Formats an OSC 7 working directory reporting escape sequence.
+pub fn format_7_cwd(path: &Path, hostname: &str) -> Option<String> {
+    let abs_path = std::path::absolute(path).ok()?;
+    let path_str = abs_path.to_str()?;
+    Some(format_7_cwd_from_abs(path_str, hostname))
 }
 
 pub fn write_7_cwd(path: &Path) {
@@ -138,22 +173,50 @@ mod tests {
 
     #[test]
     fn test_format_7_cwd() {
-        let path = Path::new("/tmp/test_dir");
-        let formatted = format_7_cwd(path, "myhost").unwrap();
-        assert_eq!(formatted, "\x1b]7;file://myhost/tmp/test_dir\x07");
+        assert_eq!(
+            format_7_cwd_from_abs("/tmp/test_dir", "myhost"),
+            "\x1b]7;file://myhost/tmp/test_dir\x07"
+        );
+        #[cfg(unix)]
+        {
+            let path = Path::new("/tmp/test_dir");
+            let formatted = format_7_cwd(path, "myhost").unwrap();
+            assert_eq!(formatted, "\x1b]7;file://myhost/tmp/test_dir\x07");
+        }
+        #[cfg(windows)]
+        {
+            let formatted = format_7_cwd(&std::env::temp_dir(), "myhost").unwrap();
+            assert!(formatted.starts_with("\x1b]7;file://myhost/"));
+            assert!(formatted.ends_with('\x07'));
+            assert!(!formatted.contains('\\'));
+        }
     }
 
     #[test]
     fn test_format_7_cwd_with_spaces_and_special_chars() {
-        let path = Path::new("/tmp/my dir#special");
-        let formatted = format_7_cwd(path, "myhost").unwrap();
-        assert_eq!(formatted, "\x1b]7;file://myhost/tmp/my%20dir%23special\x07");
+        assert_eq!(
+            format_7_cwd_from_abs("/tmp/my dir#special", "myhost"),
+            "\x1b]7;file://myhost/tmp/my%20dir%23special\x07"
+        );
     }
 
     #[test]
     fn test_format_7_cwd_empty_hostname_defaults_to_localhost() {
-        let path = Path::new("/tmp/test");
-        let formatted = format_7_cwd(path, "").unwrap();
-        assert_eq!(formatted, "\x1b]7;file://localhost/tmp/test\x07");
+        assert_eq!(
+            format_7_cwd_from_abs("/tmp/test", ""),
+            "\x1b]7;file://localhost/tmp/test\x07"
+        );
+    }
+
+    #[test]
+    fn test_format_7_cwd_windows_drive_and_verbatim_paths() {
+        assert_eq!(
+            format_7_cwd_from_abs(r"C:\Users\my user\dev", "myhost"),
+            "\x1b]7;file://myhost/C:/Users/my%20user/dev\x07"
+        );
+        assert_eq!(
+            format_7_cwd_from_abs(r"\\?\C:\tmp\sub", "myhost"),
+            "\x1b]7;file://myhost/C:/tmp/sub\x07"
+        );
     }
 }

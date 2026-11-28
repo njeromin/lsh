@@ -9,7 +9,7 @@ use dirs::home_dir;
 use lsh_eval::{Evaluator, Value, builtins::fmt_cwd::format_cwd, exec_file};
 use lsh_input::{DefaultHistory, DefaultValidator, Editor, Signal};
 use lsh_syntax::{debug, diagnostics::print_diagnostic, lexer, parser::Parser, print_error};
-use lsh_sys::signals::{init_interactive_terminal, reset_interrupted};
+use lsh_sys::signals::{init_console_output, init_interactive_terminal, reset_interrupted};
 use lsh_terminal::{
     CompletionType, LshCompleter, LshHinter, LshPrompt, Options, SyntaxHighlighter, osc,
 };
@@ -204,6 +204,8 @@ fn interactive_session(
 }
 
 fn main() {
+    init_console_output();
+
     let mut eval = Evaluator::new().with_globals();
 
     let mut args = env::args();
@@ -213,10 +215,10 @@ fn main() {
     let config_dir = if let Ok(cfg_path) = env::var("LSH_CONFIG_DIR") {
         PathBuf::from(cfg_path)
     } else if let Some(config_dir) = dirs::config_dir() {
-        config_dir.join("lsh/")
+        config_dir.join("lsh")
     } else {
         let cwd = current_dir().unwrap_or_else(|_| PathBuf::from("."));
-        cwd.join("config/")
+        cwd.join("config")
     };
 
     let config_entrypoint = config_dir.join("config.lsh");
@@ -238,7 +240,7 @@ fn main() {
         }
     }
 
-    let lib_path = config_dir.join("lib/");
+    let lib_path = config_dir.join("lib");
     if let Err(e) = eval.set_var(
         0,
         "lib_path",
