@@ -40,7 +40,9 @@ fn path_assignment_updates_process_environment() {
     let _ = std::fs::create_dir_all(&temp_dir);
     let path_sep = if cfg!(windows) { ';' } else { ':' };
 
-    let code = format!(r#"$PATH = "{}{path_sep}" + $PATH"#, temp_dir.display());
+    // Backslashes start escapes in lsh strings, so Windows paths need doubling.
+    let dir_literal = temp_dir.display().to_string().replace('\\', r"\\");
+    let code = format!(r#"$PATH = "{dir_literal}{path_sep}" + $PATH"#);
     let (eval, status) = eval_with_evaluator(&code);
     assert_eq!(status, 0);
 
